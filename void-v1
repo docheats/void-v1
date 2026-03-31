@@ -1,0 +1,603 @@
+if not game:IsLoaded() then
+    game.Loaded:Wait()
+end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local player = Players.LocalPlayer
+while not player do
+    task.wait(0.1)
+    player = Players.LocalPlayer
+end
+
+local remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
+local duels = remotes and remotes:WaitForChild("Duels", 10)
+local RespawnRemote = duels and duels:WaitForChild("RespawnNow", 10)
+local VoteRemote = duels and duels:WaitForChild("Vote", 10)
+
+local HEIGHT = 4000066
+local VOID_Y = -5000066
+local FLIGHT_SPEED = 300000
+
+local holdingTeleport = false
+local holdingVoid = false
+local flying = false
+local switching = false
+local autoFarm = true
+local autoRespawn = true
+local autoBlock = false
+local lastSafeCFrame = nil
+
+local autoBlockToken = 0
+local block1Index = 1
+local block2Index = 2
+
+local blockItems = {
+    "Assault Rifle", "Bow", "Burst Rifle", "Crossbow", "Distortion", "Energy Rifle",
+    "Flamethower", "Grenade launcher", "Gunblade", "Minigun", "Paintball Gun",
+    "Permafrost", "RPG", "Shotgun", "Sniper", "Handgun", "Flare Gun", "Shorty",
+    "Daggers", "Revolver", "Uzi", "Spray", "Slingshot", "Energy Pistols", "Warper",
+    "Fists", "Knife", "Katana", "Scythe", "Chainsaw", "Battle Axe", "Riot shield",
+    "Maul", "Trowel", "Grenade", "Smoke Grenade", "Flashbang", "Freeze Ray",
+    "Subspace Tripmine", "Molotov", "Satchel", "Jump Pad", "Medkit", "Warpstone", "War Horn"
+}
+
+local function getRoot()
+    local char = player.Character
+    if char then
+        return char:FindFirstChild("HumanoidRootPart")
+    end
+end
+
+local function getHumanoid()
+    local char = player.Character
+    if char then
+        return char:FindFirstChildOfClass("Humanoid")
+    end
+end
+
+local function startAutoBlockLoop()
+    autoBlockToken = autoBlockToken + 1
+    local token = autoBlockToken
+
+    if not autoBlock or not VoteRemote then
+        return
+    end
+
+    task.spawn(function()
+        local turn = 1
+        while autoBlock and token == autoBlockToken do
+            local pick = (turn == 1) and blockItems[block1Index] or blockItems[block2Index]
+            VoteRemote:FireServer(pick)
+            turn = (turn == 1) and 2 or 1
+            task.wait(1)
+        end
+    end)
+end
+
+local function onCharacterAdded(character)
+    local humanoid = character:WaitForChild("Humanoid", 10)
+    if humanoid then
+        humanoid.Died:Connect(function()
+            if autoRespawn and RespawnRemote then
+                RespawnRemote:FireServer()
+            end
+        end)
+    end
+end
+
+if player.Character then
+    onCharacterAdded(player.Character)
+end
+player.CharacterAdded:Connect(onCharacterAdded)
+
+-- UI
+local uiParent = (gethui and gethui()) or CoreGui
+local old = uiParent:FindFirstChild("VoidPanelCustom")
+if old then old:Destroy() end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "VoidPanelCustom"
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.ResetOnSpawn = false
+gui.Parent = uiParent
+
+local function mk(class, props)
+    local o = Instance.new(class)
+    for k, v in pairs(props) do
+        o[k] = v
+    end
+    return o
+end
+
+local main = mk("Frame", {
+    Parent = gui,
+    Size = UDim2.fromOffset(560, 620),
+    Position = UDim2.new(0.5, -280, 0.5, -310),
+    BackgroundColor3 = Color3.fromRGB(20, 20, 20),
+    BorderColor3 = Color3.fromRGB(60, 60, 60),
+    BorderSizePixel = 1
+})
+mk("UICorner", { Parent = main, CornerRadius = UDim.new(0, 6) })
+
+local top = mk("Frame", {
+    Parent = main,
+    Size = UDim2.new(1, 0, 0, 34),
+    BackgroundColor3 = Color3.fromRGB(26, 26, 26),
+    BorderSizePixel = 0
+})
+mk("UICorner", { Parent = top, CornerRadius = UDim.new(0, 6) })
+
+mk("TextLabel", {
+    Parent = top,
+    Size = UDim2.new(1, -12, 1, 0),
+    Position = UDim2.fromOffset(12, 0),
+    BackgroundTransparency = 1,
+    Font = Enum.Font.GothamSemibold,
+    Text = "Void Panel",
+    TextColor3 = Color3.fromRGB(230, 230, 230),
+    TextSize = 13,
+    TextXAlignment = Enum.TextXAlignment.Left
+})
+
+local sidebar = mk("Frame", {
+    Parent = main,
+    Position = UDim2.fromOffset(10, 44),
+    Size = UDim2.new(0, 120, 1, -54),
+    BackgroundColor3 = Color3.fromRGB(24, 24, 24),
+    BorderColor3 = Color3.fromRGB(55, 55, 55)
+})
+mk("UICorner", { Parent = sidebar, CornerRadius = UDim.new(0, 6) })
+
+local content = mk("Frame", {
+    Parent = main,
+    Position = UDim2.fromOffset(140, 44),
+    Size = UDim2.new(1, -150, 1, -54),
+    BackgroundColor3 = Color3.fromRGB(24, 24, 24),
+    BorderColor3 = Color3.fromRGB(55, 55, 55)
+})
+mk("UICorner", { Parent = content, CornerRadius = UDim.new(0, 6) })
+
+local pages = {}
+local function makePage(name)
+    local p = mk("Frame", {
+        Parent = content,
+        Name = name,
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        Visible = false
+    })
+    mk("UIListLayout", {
+        Parent = p,
+        Padding = UDim.new(0, 8),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    })
+    mk("UIPadding", {
+        Parent = p,
+        PaddingLeft = UDim.new(0, 10),
+        PaddingRight = UDim.new(0, 10),
+        PaddingTop = UDim.new(0, 10),
+        PaddingBottom = UDim.new(0, 10)
+    })
+    pages[name] = p
+    return p
+end
+
+local mainPage = makePage("Main")
+local uiPage = makePage("UI Settings")
+
+local function makeTabBtn(text, y, onClick)
+    local b = mk("TextButton", {
+        Parent = sidebar,
+        Position = UDim2.fromOffset(8, y),
+        Size = UDim2.new(1, -16, 0, 28),
+        BackgroundColor3 = Color3.fromRGB(30, 30, 30),
+        BorderColor3 = Color3.fromRGB(58, 58, 58),
+        Font = Enum.Font.Gotham,
+        Text = text,
+        TextColor3 = Color3.fromRGB(220, 220, 220),
+        TextSize = 12
+    })
+    mk("UICorner", { Parent = b, CornerRadius = UDim.new(0, 5) })
+    b.MouseButton1Click:Connect(onClick)
+    return b
+end
+
+local function showPage(name)
+    for n, p in pairs(pages) do
+        p.Visible = (n == name)
+    end
+end
+
+makeTabBtn("Main", 8, function() showPage("Main") end)
+makeTabBtn("UI Settings", 42, function() showPage("UI Settings") end)
+showPage("Main")
+
+local function addGroupbox(page, title, height)
+    local g = mk("Frame", {
+        Parent = page,
+        Size = UDim2.new(1, 0, 0, height or 250),
+        BackgroundColor3 = Color3.fromRGB(21, 21, 21),
+        BorderColor3 = Color3.fromRGB(52, 52, 52)
+    })
+    mk("UICorner", { Parent = g, CornerRadius = UDim.new(0, 5) })
+    mk("TextLabel", {
+        Parent = g,
+        Position = UDim2.fromOffset(8, 0),
+        Size = UDim2.new(1, -16, 0, 24),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamSemibold,
+        Text = title,
+        TextColor3 = Color3.fromRGB(210, 210, 210),
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left
+    })
+
+    local holder = mk("ScrollingFrame", {
+        Parent = g,
+        Position = UDim2.fromOffset(8, 24),
+        Size = UDim2.new(1, -16, 1, -32),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 6,
+        CanvasSize = UDim2.new(0, 0, 0, 0)
+    })
+
+    local layout = mk("UIListLayout", {
+        Parent = holder,
+        Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    })
+
+    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        holder.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 8)
+    end)
+
+    return holder
+end
+
+local function addToggle(parent, text, default, callback)
+    local state = default
+
+    local row = mk("Frame", {
+        Parent = parent,
+        Size = UDim2.new(1, 0, 0, 26),
+        BackgroundColor3 = Color3.fromRGB(26, 26, 26),
+        BorderColor3 = Color3.fromRGB(48, 48, 48)
+    })
+    mk("UICorner", { Parent = row, CornerRadius = UDim.new(0, 4) })
+
+    mk("TextLabel", {
+        Parent = row,
+        Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(1, -52, 1, 0),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.Gotham,
+        Text = text,
+        TextColor3 = Color3.fromRGB(220, 220, 220),
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left
+    })
+
+    local btn = mk("TextButton", {
+        Parent = row,
+        Position = UDim2.new(1, -32, 0.5, -8),
+        Size = UDim2.fromOffset(16, 16),
+        BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+        BorderColor3 = Color3.fromRGB(70, 70, 70),
+        Text = ""
+    })
+    mk("UICorner", { Parent = btn, CornerRadius = UDim.new(0, 3) })
+
+    local fill = mk("Frame", {
+        Parent = btn,
+        Position = UDim2.fromOffset(2, 2),
+        Size = UDim2.fromOffset(12, 12),
+        BackgroundColor3 = Color3.fromRGB(0, 170, 255),
+        BorderSizePixel = 0,
+        Visible = state
+    })
+    mk("UICorner", { Parent = fill, CornerRadius = UDim.new(0, 2) })
+
+    local function set(v)
+        state = v
+        fill.Visible = v
+        callback(v)
+    end
+
+    btn.MouseButton1Click:Connect(function()
+        set(not state)
+    end)
+
+    set(default)
+end
+
+local function addSelectOption(parent, label, items, getIndex, setIndex)
+    local open = false
+    local rowHeight = 26
+
+    local wrap = mk("Frame", {
+        Parent = parent,
+        Size = UDim2.new(1, 0, 0, rowHeight),
+        BackgroundTransparency = 1,
+        ClipsDescendants = true
+    })
+
+    local row = mk("Frame", {
+        Parent = wrap,
+        Size = UDim2.new(1, 0, 0, rowHeight),
+        BackgroundColor3 = Color3.fromRGB(26, 26, 26),
+        BorderColor3 = Color3.fromRGB(48, 48, 48)
+    })
+    mk("UICorner", { Parent = row, CornerRadius = UDim.new(0, 4) })
+
+    local txt = mk("TextLabel", {
+        Parent = row,
+        Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(1, -110, 1, 0),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.Gotham,
+        Text = "",
+        TextColor3 = Color3.fromRGB(220, 220, 220),
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left
+    })
+
+    local btn = mk("TextButton", {
+        Parent = row,
+        Position = UDim2.new(1, -96, 0.5, -9),
+        Size = UDim2.fromOffset(86, 18),
+        BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+        BorderColor3 = Color3.fromRGB(70, 70, 70),
+        Text = "Select",
+        Font = Enum.Font.GothamSemibold,
+        TextColor3 = Color3.fromRGB(220, 220, 220),
+        TextSize = 11
+    })
+    mk("UICorner", { Parent = btn, CornerRadius = UDim.new(0, 3) })
+
+    local drop = mk("ScrollingFrame", {
+        Parent = wrap,
+        Position = UDim2.fromOffset(0, rowHeight + 4),
+        Size = UDim2.new(1, 0, 0, 140),
+        BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+        BorderColor3 = Color3.fromRGB(55, 55, 55),
+        ScrollBarThickness = 5,
+        Visible = false,
+        CanvasSize = UDim2.new(0, 0, 0, 0)
+    })
+    mk("UICorner", { Parent = drop, CornerRadius = UDim.new(0, 4) })
+
+    local list = mk("UIListLayout", {
+        Parent = drop,
+        Padding = UDim.new(0, 4),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    })
+
+    local function refreshText()
+        txt.Text = label .. ": " .. items[getIndex()]
+    end
+
+    local function refreshSize()
+        wrap.Size = UDim2.new(1, 0, 0, open and (rowHeight + 4 + 140) or rowHeight)
+    end
+
+    local function closeDrop()
+        open = false
+        drop.Visible = false
+        refreshSize()
+    end
+
+    local function openDrop()
+        open = true
+        drop.Visible = true
+        refreshSize()
+    end
+
+    btn.MouseButton1Click:Connect(function()
+        if open then closeDrop() else openDrop() end
+    end)
+
+    for i, name in ipairs(items) do
+        local opt = mk("TextButton", {
+            Parent = drop,
+            Size = UDim2.new(1, -8, 0, 22),
+            Position = UDim2.fromOffset(4, 0),
+            BackgroundColor3 = Color3.fromRGB(26, 26, 26),
+            BorderColor3 = Color3.fromRGB(48, 48, 48),
+            Text = name,
+            Font = Enum.Font.Gotham,
+            TextColor3 = Color3.fromRGB(220, 220, 220),
+            TextSize = 11
+        })
+        mk("UICorner", { Parent = opt, CornerRadius = UDim.new(0, 3) })
+
+        opt.MouseButton1Click:Connect(function()
+            setIndex(i)
+            refreshText()
+            closeDrop()
+            if autoBlock then
+                startAutoBlockLoop()
+            end
+        end)
+    end
+
+    list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        drop.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 8)
+    end)
+
+    refreshText()
+    refreshSize()
+end
+
+local mainGroup = addGroupbox(mainPage, "Main", 520)
+
+addToggle(mainGroup, "Teleport", false, function(v)
+    holdingTeleport = v
+end)
+
+addToggle(mainGroup, "Void", false, function(v)
+    holdingVoid = v
+end)
+
+addToggle(mainGroup, "Flight", false, function(v)
+    flying = v
+end)
+
+addToggle(mainGroup, "Switch Spam", false, function(v)
+    switching = v
+    if switching then
+        task.spawn(function()
+            while switching do
+                local root = getRoot()
+                if root then
+                    root.CFrame = CFrame.new(0, HEIGHT, 0)
+                    task.wait(0.001)
+                    root.CFrame = CFrame.new(0, VOID_Y, 0)
+                end
+                task.wait(0.001)
+            end
+        end)
+    end
+end)
+
+addToggle(mainGroup, "Auto Drop Farm", true, function(v)
+    autoFarm = v
+end)
+
+addToggle(mainGroup, "Auto Respawn", true, function(v)
+    autoRespawn = v
+end)
+
+addToggle(mainGroup, "Auto Block", false, function(v)
+    autoBlock = v
+    startAutoBlockLoop()
+end)
+
+addSelectOption(
+    mainGroup,
+    "Block 1",
+    blockItems,
+    function() return block1Index end,
+    function(i)
+        block1Index = i
+        if block1Index == block2Index then
+            block2Index = (block2Index % #blockItems) + 1
+        end
+    end
+)
+
+addSelectOption(
+    mainGroup,
+    "Block 2",
+    blockItems,
+    function() return block2Index end,
+    function(i)
+        block2Index = i
+        if block2Index == block1Index then
+            block1Index = (block1Index % #blockItems) + 1
+        end
+    end
+)
+
+local uiGroup = addGroupbox(uiPage, "UI", 120)
+
+mk("TextLabel", {
+    Parent = uiGroup,
+    Size = UDim2.new(1, 0, 0, 26),
+    BackgroundColor3 = Color3.fromRGB(26, 26, 26),
+    BorderColor3 = Color3.fromRGB(48, 48, 48),
+    Font = Enum.Font.Gotham,
+    Text = "Toggle UI: RightShift",
+    TextColor3 = Color3.fromRGB(220, 220, 220),
+    TextSize = 12
+})
+
+local closeBtn = mk("TextButton", {
+    Parent = uiGroup,
+    Size = UDim2.new(1, 0, 0, 26),
+    BackgroundColor3 = Color3.fromRGB(26, 26, 26),
+    BorderColor3 = Color3.fromRGB(48, 48, 48),
+    Font = Enum.Font.Gotham,
+    Text = "Destroy UI",
+    TextColor3 = Color3.fromRGB(220, 220, 220),
+    TextSize = 12
+})
+closeBtn.MouseButton1Click:Connect(function()
+    autoBlock = false
+    switching = false
+    gui:Destroy()
+end)
+
+-- draggable
+local dragging, dragStart, startPos = false, nil, nil
+top.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = main.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - dragStart
+        main.Position = UDim2.new(
+            startPos.X.Scale, startPos.X.Offset + delta.X,
+            startPos.Y.Scale, startPos.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UIS.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        main.Visible = not main.Visible
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    local root = getRoot()
+    local humanoid = getHumanoid()
+    if not root or not humanoid then return end
+
+    if holdingTeleport then
+        root.CFrame = CFrame.new(0, HEIGHT, 0)
+    end
+
+    if holdingVoid then
+        root.CFrame = CFrame.new(0, VOID_Y, 0)
+    else
+        lastSafeCFrame = root.CFrame
+    end
+
+    if flying then
+        humanoid.PlatformStand = true
+        local moveDir = humanoid.MoveDirection
+        if moveDir.Magnitude > 0 then
+            root.AssemblyLinearVelocity = moveDir.Unit * FLIGHT_SPEED
+        else
+            root.AssemblyLinearVelocity = Vector3.zero
+        end
+    else
+        humanoid.PlatformStand = false
+    end
+
+    if autoFarm then
+        for _, obj in pairs(workspace:GetChildren()) do
+            if obj.Name == "_drop" and obj:FindFirstChild("TouchInterest") then
+                firetouchinterest(root, obj, 0)
+                firetouchinterest(root, obj, 1)
+            end
+        end
+    end
+end)
